@@ -14,7 +14,7 @@ Finite-element model of a passenger-car tyre (generic 205/55 R16, all layers) bu
 | Cornering | lateral force | strain change under a side force (tread stuck, μ = 1) |
 | Road bump | bump position | strain and wheel forces as a 10 mm bump passes through the footprint |
 
-Display: strain component (circumferential, lateral, shear) or temperature; layer (inner liner, carcass, belt level, outer surface); colour map (20 diverging and sequential maps, reversible); cut-away and ×3 deformation; roll animation; click the unrolled map to pick a point.
+Display: strain component (circumferential, lateral, shear) or temperature; layer (inner liner, carcass, belt level, outer surface); colour map — default FE rainbow in 12 bands (blue = minimum, red = maximum, as in Abaqus/ANSYS), plus smooth rainbow, jet, turbo and 17 other diverging and sequential maps, reversible; cut-away and ×3 deformation; roll animation; click the unrolled map to pick a point.
 
 ## Model
 
