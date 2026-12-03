@@ -2,6 +2,8 @@
 
 Finite-element model of a passenger-car tyre (generic 205/55 R16, all layers) built with [FElupe](https://github.com/adtzlr/felupe), and a browser app that shows the deformed tyre in 3D with the strain, contact pressure and temperature anywhere on it.
 
+<p align="center"><img src="docs/tyre_orbit.gif" width="560" alt="Deformed tyre at 2.2 bar, 4 kN and 100 km/h, coloured by circumferential strain on the tread surface (FE rainbow), deformation magnified 3 times"><br><sub>2.2 bar, 4 kN, 100 km/h: circumferential strain on the tread surface, deformation ×3</sub></p>
+
 **Run the app:** Windows: double-click `Start_Tyre_App.bat`. Any system: `python serve.py`. Needs Python 3 only (no packages) and a browser; works offline. If GitHub Pages is enabled for this repository, the app also runs online from `index.html`.
 
 ## What the app shows
