@@ -1,0 +1,90 @@
+{
+ "_comment": "Edit, then run Recompute_All_Cases.bat or python model/run_all.py. Units: mm, MPa, tonne/mm3, degrees, bar, km/h. CORD = [cord stiffness, angle 1, angle 2 or null] from the circumferential direction. GROOVES = |y| bands of the grooves. Delete model/runs to force a full recompute.",
+ "MU": {
+  "liner": 0.6,
+  "carcass": 1.0,
+  "belt1": 1.2,
+  "belt2": 1.2,
+  "cap": 1.0,
+  "tread": 1.3,
+  "sidewall": 0.7,
+  "apex": 8.0
+ },
+ "TAN_DELTA": {
+  "liner": 0.12,
+  "carcass": 0.08,
+  "belt1": 0.08,
+  "belt2": 0.08,
+  "cap": 0.08,
+  "tread": 0.2,
+  "sidewall": 0.1,
+  "apex": 0.08
+ },
+ "RHO": {
+  "liner": 1.2e-09,
+  "carcass": 1.3e-09,
+  "belt1": 3e-09,
+  "belt2": 3e-09,
+  "cap": 1.2e-09,
+  "tread": 1.15e-09,
+  "sidewall": 1.12e-09,
+  "apex": 1.3e-09
+ },
+ "CORD": {
+  "carcass": [
+   1500.0,
+   90.0,
+   null
+  ],
+  "belt1": [
+   20000.0,
+   23.0,
+   -23.0
+  ],
+  "belt2": [
+   20000.0,
+   -23.0,
+   23.0
+  ],
+  "cap": [
+   900.0,
+   0.0,
+   null
+  ]
+ },
+ "GROOVES": [
+  [
+   14.0,
+   24.0
+  ],
+  [
+   44.0,
+   54.0
+  ]
+ ],
+ "MU_ROAD": 1.0,
+ "BUMP_RADIUS": 25.0,
+ "BUMP_HEIGHT": 10.0,
+ "PRESSURES_BAR": [
+  2.2,
+  1.8,
+  2.6,
+  3.0
+ ],
+ "SPEEDS_KMH": [
+  0,
+  100,
+  140
+ ],
+ "MAX_DEFLECTION_MM": 30,
+ "DEFLECTION_STEPS": 10,
+ "FULL_TYRE": {
+  "pressure_bar": 2.2,
+  "deflection_mm": 18,
+  "brake_shift_mm": 6,
+  "corner_shift_mm": 8,
+  "bump_range_mm": 60,
+  "bump_positions": 6,
+  "steps": 10
+ }
+}

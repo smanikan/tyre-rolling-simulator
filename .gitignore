@@ -1,0 +1,4 @@
+model/runs/
+model/appdata/
+__pycache__/
+*.pyc

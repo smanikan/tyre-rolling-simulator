@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tyre rolling simulator</title>
+<style>
+/* VOICE: engineering test-bench report, calm and exact
+   IDEA: a tyre on a test drum rig - the 3D tyre is the bench, panels are the instruments
+   PICTURE: the deformed 3D tyre coloured by strain or temperature, rotatable
+   COLOUR and TYPE: white ground, ink text, coolwarm for signed strain, one red accent for the selected point; system sans
+   LAYOUT: controls on top, 3D view large, instruments in a two-column grid below */
+:root{color-scheme:light;--ink:#1d2128;--ink2:#4a5260;--mute:#7b8494;--line:#e3e6ea;--accent:#c4352b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font:14px/1.45 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:#fff;overflow-x:clip}
+header{padding:16px max(2vw,14px) 4px}
+h1{margin:0;font-size:22px;font-weight:650}
+.sub{color:var(--ink2);font-size:13px;margin-top:2px}.note{color:var(--mute);font-size:12px}
+.bar{display:flex;flex-wrap:wrap;gap:14px 22px;align-items:flex-end;padding:10px max(2vw,14px);border-bottom:1px solid var(--line);position:sticky;top:0;background:#fff;z-index:5}
+.tabs{display:flex;gap:4px;flex-wrap:wrap}
+.tabs button{padding:7px 12px;border:1px solid #cfd4db;background:#fff;border-radius:7px;cursor:pointer;font:inherit;font-size:13px;color:var(--ink)}
+.tabs button.on{background:#1d2128;color:#fff;border-color:#1d2128}
+.ctl label{display:block;font-size:12px;color:var(--ink2);margin-bottom:3px}.ctl .v{font-weight:650;color:var(--ink);font-variant-numeric:tabular-nums}
+input[type=range]{width:190px;accent-color:#3b5b92}
+select,.btn{font:inherit;font-size:13px;padding:5px 8px;border:1px solid #cfd4db;border-radius:6px;background:#fff;color:var(--ink)}
+.btn{cursor:pointer}.btn.on{background:#eef2f8;border-color:#9fb0cc}
+.hide{display:none!important}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px 12px;padding:8px max(2vw,14px)}
+.stat{border-left:3px solid #d9dee6;padding:1px 0 1px 9px}.stat .k{font-size:11.5px;color:var(--ink2)}.stat .x{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}.stat .u{font-size:12px;color:var(--mute);margin-left:2px;font-weight:400}
+.warn{color:#9a5b00;font-size:12px;padding:0 max(2vw,14px);min-height:16px}
+.main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px;padding:6px max(2vw,14px) 8px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;padding:6px max(2vw,14px) 8px}
+.card{border:1px solid var(--line);border-radius:10px;padding:11px 13px 9px;background:#fff}
+.card h2{font-size:13px;font-weight:650;margin:0 0 1px}.card .hint{font-size:12px;color:var(--mute);margin:0 0 6px}
+#v3{position:relative;height:520px;border-radius:8px;overflow:hidden;background:linear-gradient(#f6f7f9,#eceef1)}
+#v3 canvas{display:block}
+.legend{position:absolute;left:12px;bottom:10px;background:rgba(255,255,255,.88);padding:6px 9px;border-radius:6px;font-size:11px}
+.legend canvas{display:block;width:170px;height:9px;margin:3px 0}
+.vbtns{position:absolute;right:10px;top:10px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+canvas.plot{display:block;width:100%}
+.wide{grid-column:1/-1}
+.tip{position:fixed;pointer-events:none;background:#1d2128;color:#fff;font-size:12px;padding:5px 8px;border-radius:5px;display:none;z-index:10;white-space:nowrap}
+details{padding:4px max(2vw,14px) 26px;color:var(--ink2);font-size:12.5px}details summary{cursor:pointer;color:var(--ink);font-weight:600}
+table.tb{border-collapse:collapse;margin-top:8px}table.tb td,table.tb th{border-bottom:1px solid var(--line);padding:3px 12px 3px 0;text-align:left}
+.loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mute)}
+@media(max-width:980px){.main,.grid{grid-template-columns:1fr}#v3{height:420px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Tyre rolling simulator</h1>
+  <div class="sub">Generic 205/55 R16 tyre with a rib tread, quasi-static finite-element model (FElupe): inflation, speed, wheel load, braking, cornering and a road bump.</div>
+  <div class="note">Geometry and materials are assumed generic values, not a real tyre; read the numbers as model estimates and trends.</div>
+</header>
+<div class="bar">
+  <div class="ctl"><label>Scenario</label><div class="tabs" id="tabs">
+    <button data-s="free" class="on">Free rolling</button><button data-s="brake">Braking / traction</button><button data-s="corner">Cornering</button><button data-s="cleat">Road bump</button></div></div>
+  <div class="ctl sc-free"><label>Inflation <span class="v" id="pv"></span></label><input type="range" id="pr" min="1.8" max="3.0" step="0.05" value="2.2"></div>
+  <div class="ctl sc-free"><label>Wheel load <span class="v" id="lv"></span></label><input type="range" id="lr" min="0" max="7" step="0.05" value="4"></div>
+  <div class="ctl sc-free"><label>Speed <span class="v" id="sv"></span></label><input type="range" id="sr" min="0" max="200" step="5" value="100"></div>
+  <div class="ctl sc-free"><label>Running time <span class="v" id="tv"></span></label><input type="range" id="tr" min="0" max="14" step="1" value="14" style="width:130px"></div>
+  <div class="ctl sc-free"><label>Ambient <span class="v" id="av"></span></label><input type="range" id="ar" min="-10" max="45" step="1" value="25" style="width:110px"></div>
+  <div class="ctl sc-free"><label>Rubber loss × <span class="v" id="xv"></span></label><input type="range" id="xr" min="0.5" max="5" step="0.1" value="1" style="width:110px"></div>
+  <div class="ctl sc-free"><label>Air cooling × <span class="v" id="ov"></span></label><input type="range" id="or" min="0.3" max="3" step="0.1" value="1" style="width:110px"></div>
+  <div class="ctl sc-brake hide"><label>Longitudinal force <span class="v" id="bv"></span></label><input type="range" id="br" min="0" max="1" step="0.005" value="0.5"></div>
+  <div class="ctl sc-corner hide"><label>Lateral force <span class="v" id="cv"></span></label><input type="range" id="cr" min="0" max="1" step="0.005" value="0.5"></div>
+  <div class="ctl sc-cleat hide"><label>Bump position <span class="v" id="kv"></span></label><input type="range" id="kr" min="0" max="1" step="0.002" value="0.5"></div>
+  <div class="ctl"><label>Colour by</label><select id="colour"><option value="cc">circumferential strain</option><option value="mm">lateral strain</option><option value="cm">in-plane shear strain</option><option value="T">temperature (free rolling)</option></select></div>
+  <div class="ctl"><label>Colour map</label><select id="cmap"><option value="auto">auto (coolwarm / oranges)</option><optgroup label="diverging"><option value="coolwarm">coolwarm</option><option value="RdBu_r">red–blue</option><option value="bwr">blue–white–red</option><option value="seismic">seismic</option><option value="PiYG">pink–green</option><option value="BrBG">brown–teal</option><option value="PuOr_r">purple–orange</option></optgroup><optgroup label="sequential"><option value="viridis">viridis</option><option value="plasma">plasma</option><option value="inferno">inferno</option><option value="magma">magma</option><option value="cividis">cividis</option><option value="turbo">turbo</option><option value="jet">jet</option><option value="rainbow">rainbow</option><option value="Oranges">oranges</option><option value="hot">hot</option><option value="YlOrRd">yellow–red</option><option value="Blues">blues</option><option value="Greys">greys</option></optgroup></select> <label style="display:inline;font-size:12px"><input type="checkbox" id="cmrev"> reverse</label></div>
+  <div class="ctl"><label>Layer</label><select id="layer"><option value="0">inner liner (sensor side)</option><option value="1">carcass</option><option value="2">belt 1 level</option><option value="surf">outer surface</option></select></div>
+  <div class="ctl"><button class="btn" id="play">▶ Roll</button></div>
+</div>
+<div class="stats" id="stats"></div>
+<div class="warn" id="warn"></div>
+<div class="main">
+  <div class="card"><h2>Deformed tyre</h2><p class="hint">Drag to rotate, scroll to zoom. Deformation drawn true to scale unless magnified; the red dot is the selected point.</p>
+    <div id="v3"><div class="loading" id="loading">Loading the model results…</div>
+      <div class="vbtns"><button class="btn" id="cut">Cut-away</button><button class="btn" id="mag">Magnify ×3</button><button class="btn" id="reset">Reset view</button></div>
+      <div class="legend"><span id="legT">strain (%)</span><canvas id="legC" width="170" height="9"></canvas><span id="legLo"></span><span style="float:right" id="legHi"></span></div></div></div>
+  <div class="card"><h2 id="h_hist">Selected point over one revolution</h2><p class="hint" id="pthint"></p><canvas class="plot" id="hist" height="250"></canvas>
+    <h2 style="margin-top:10px">Footprint</h2><p class="hint">Contact pressure on the road; rolling direction to the right.</p><canvas class="plot" id="foot" height="220"></canvas></div>
+</div>
+<div class="grid">
+  <div class="card wide"><h2 id="h_map">Strain over the tyre, unrolled</h2><p class="hint">Horizontal: angle from the contact centre (negative = entering the contact). Vertical: position across the tyre from bead to bead. Click to choose the point.</p><canvas class="plot" id="map" height="300"></canvas></div>
+  <div class="card"><h2>Cross-section</h2><p class="hint" id="secthint">Layers of the model; the red dot is the selected point.</p><canvas class="plot" id="sect" height="250"></canvas></div>
+  <div class="card"><h2 id="h_c1">Load and deflection</h2><p class="hint" id="hint_c1"></p><canvas class="plot" id="c1" height="250"></canvas></div>
+  <div class="card"><h2 id="h_c2">Rolling loss and heat-up</h2><p class="hint" id="hint_c2"></p><canvas class="plot" id="c2" height="250"></canvas></div>
+  <div class="card"><h2 id="h_c3">Effect of speed</h2><p class="hint" id="hint_c3"></p><canvas class="plot" id="c3" height="250"></canvas></div>
+</div>
+<details><summary>What the model is and is not</summary>
+<p><b>Free rolling</b>: quarter model (symmetric about the equatorial plane and the vertical plane through the axle), 20,764 hexahedra. Inflation on a fixed rim, then the centrifugal load of the rotation at 0, 100 or 140 km/h, then the road raised against the tyre (frictionless). A point of the tyre passes every angle of the loaded state once per revolution, so its strain over one revolution is read along the circumference. Above about 150 km/h the model finds no equilibrium (the tread shoulders lift off the soft sidewall), so the speed range stops at 140 km/h. Not included: inertia beyond the centrifugal load (no standing waves, no dynamic stiffening), temperature-dependent stiffness.</p>
+<p><b>Heat-up</b>: computed live in this page. Heat source: rubber hysteresis per revolution (from the stress and strain cycle of each ring of the model and the loss factor of its material) times revolutions per second, so it scales with speed. Heat flow: conduction across the section with air convection outside (10 + 2.5 × speed in m/s, W/m²K) and inside (40 % of that) and heat loss to the rim, stepped in time from a cold start (heat capacity 1.8 MJ/m³K, conductivity 0.25 W/mK). “Rubber loss ×” scales all loss factors, “Air cooling ×” the convection. The model's hysteresis is lower than the rolling resistance of a real tyre (which is about 1 % of the load), so real temperature rises are larger; raise “Rubber loss ×” to match a known value. The temperature does not feed back on stiffness or on the inflation used for the deformation; “Hot inflation” is only the gas-law estimate from the inner-surface temperature.</p>
+<p><b>Braking / traction and cornering</b>: full tyre, 2.2 bar, about 4 kN; road with friction μ = 1. The road is shifted along (braking) or across (cornering) the rolling direction with the tread stuck to it, rim held: the state under a small brake torque or slip angle, without a sliding zone. <b>Road bump</b>: a rigid cylinder of 25 mm radius standing 10 mm out of the road, placed at positions through the footprint at fixed axle height; one static state per position, frictionless.</p>
+<p><b>Colours</b>: “Colour map” sets the colours of the strain and temperature fields (auto: coolwarm for strain, oranges for temperature); contact pressure follows it when a sequential map is chosen.</p>
+<p><b>Tread</b>: four circumferential grooves, 9 mm deep (rib tread); block patterns are not modelled. Values between computed cases are interpolated linearly.</p>
+<table class="tb" id="mat"></table></details>
+<div class="tip" id="tip"></div>
+<script src="config.js"></script>
+<script src="three.min.js"></script>
+<script src="OrbitControls.js"></script>
+<script>
+{
+"use strict";
+const $ = id => document.getElementById(id);
+const MATS = window.TYRE_MATERIALS || [], TAND = window.TYRE_TAND || {}; const AMB = new Proxy({}, { get: (t, k) => (k === "length" ? 0 : 25) });
+const RUNS = window.TYRE_RUNS;            // file names of the runs
+let GEO = {}, DATA = {}, scen = "free", selC = null, phi = -180, playing = false, cut = false, mag = 1;
+// ------------------------------------------------------------------ colour maps
+const CW = [[59,76,192],[98,130,234],[141,176,254],[184,208,249],[221,221,221],[245,196,173],[244,154,123],[222,96,77],[180,4,38]];
+const HOT = [[255,245,235],[253,208,162],[253,141,60],[217,72,1],[127,39,4]];
+const BL = [[247,251,255],[198,219,239],[107,174,214],[33,113,181],[8,48,107]];
+const CMAPS = {"coolwarm":{"label":"coolwarm","kind":"d","c":[[59,76,192],[78,104,216],[98,130,234],[119,154,247],[141,176,254],[163,194,254],[185,208,249],[204,217,237],[221,220,220],[236,211,197],[245,196,172],[247,176,147],[244,152,122],[235,125,98],[221,95,75],[202,59,55],[180,4,38]]},"RdBu_r":{"label":"red\u2013blue","kind":"d","c":[[5,48,97],[23,82,144],[42,113,178],[63,142,192],[107,172,209],[155,201,224],[194,221,236],[224,236,243],[247,246,246],[251,229,216],[251,204,180],[245,170,137],[228,128,102],[208,85,72],[186,40,50],[147,14,38],[103,0,31]]},"bwr":{"label":"blue\u2013white\u2013red","kind":"d","c":[[0,0,255],[32,32,255],[64,64,255],[96,96,255],[128,128,255],[160,160,255],[192,192,255],[224,224,255],[255,254,254],[255,222,222],[255,190,190],[255,158,158],[255,126,126],[255,94,94],[255,62,62],[255,30,30],[255,0,0]]},"seismic":{"label":"seismic","kind":"d","c":[[0,0,76],[0,0,121],[0,0,166],[0,0,211],[1,1,255],[65,65,255],[129,129,255],[193,193,255],[255,253,253],[255,189,189],[255,125,125],[255,61,61],[254,0,0],[222,0,0],[190,0,0],[158,0,0],[128,0,0]]},"PiYG":{"label":"pink\u2013green","kind":"d","c":[[142,1,82],[177,17,109],[203,50,137],[219,108,168],[232,151,196],[243,188,221],[250,214,234],[251,233,242],[247,247,246],[236,246,222],[217,240,188],[189,227,141],[154,205,97],[119,181,60],[88,155,40],[61,127,30],[39,100,25]]},"BrBG":{"label":"brown\u2013teal","kind":"d","c":[[84,48,5],[119,69,8],[153,93,19],[185,123,41],[207,162,86],[226,199,135],[241,223,179],[246,237,215],[244,245,245],[215,238,235],[180,226,219],[135,208,197],[88,176,167],[45,143,135],[12,113,105],[1,85,75],[0,60,48]]},"PuOr_r":{"label":"purple\u2013orange","kind":"d","c":[[45,0,75],[69,24,113],[95,58,145],[123,106,168],[153,144,191],[183,177,213],[207,207,229],[228,229,240],[247,247,246],[252,232,205],[254,213,159],[253,188,107],[238,155,57],[217,123,18],[189,97,9],[158,76,7],[127,59,8]]},"viridis":{"label":"viridis","kind":"s","c":[[68,1,84],[72,24,106],[71,45,123],[66,64,134],[59,82,139],[51,99,141],[44,114,142],[38,130,142],[33,145,140],[31,160,136],[40,174,128],[63,188,115],[94,201,98],[132,212,75],[173,220,48],[216,226,25],[253,231,37]]},"plasma":{"label":"plasma","kind":"s","c":[[13,8,135],[49,5,151],[76,2,161],[102,0,167],[126,3,168],[149,17,161],[170,35,149],[188,53,135],[204,71,120],[218,90,106],[230,108,92],[240,128,78],[248,149,64],[253,172,51],[253,197,39],[248,223,37],[240,249,33]]},"inferno":{"label":"inferno","kind":"s","c":[[0,0,4],[11,7,36],[33,12,74],[61,9,101],[87,16,110],[113,25,110],[138,34,106],[163,44,97],[188,55,84],[210,70,68],[228,90,49],[241,115,29],[249,142,9],[252,172,17],[249,203,53],[242,234,105],[252,255,164]]},"magma":{"label":"magma","kind":"s","c":[[0,0,4],[10,8,34],[29,17,71],[54,16,107],[81,18,124],[106,28,129],[131,38,129],[156,46,127],[183,55,121],[208,65,111],[231,82,99],[245,107,92],[252,137,97],[254,167,114],[254,196,136],[253,226,163],[252,253,191]]},"cividis":{"label":"cividis","kind":"s","c":[[0,34,78],[0,46,106],[26,56,111],[50,67,109],[67,78,108],[83,90,109],[97,101,111],[111,112,115],[125,124,120],[140,136,120],[155,148,118],[171,160,114],[188,174,108],[205,187,99],[222,201,88],[240,216,70],[254,232,56]]},"turbo":{"label":"turbo","kind":"s","c":[[48,18,59],[64,64,162],[70,107,227],[66,148,255],[40,188,235],[24,221,194],[50,242,152],[109,254,98],[164,252,60],[205,236,52],[238,207,58],[253,172,52],[251,126,33],[235,80,14],[208,47,5],[169,22,1],[122,4,3]]},"jet":{"label":"jet","kind":"s","c":[[0,0,128],[0,0,200],[0,0,255],[0,64,255],[0,128,255],[0,192,255],[22,255,225],[73,255,173],[125,255,122],[177,255,70],[228,255,19],[255,208,0],[255,148,0],[255,89,0],[255,30,0],[196,0,0],[128,0,0]]},"rainbow":{"label":"rainbow","kind":"s","c":[[128,0,255],[96,50,254],[64,98,250],[32,142,244],[0,181,235],[32,213,225],[64,236,212],[96,250,197],[128,255,180],[160,250,161],[192,235,141],[224,211,119],[255,179,96],[255,140,73],[255,95,48],[255,47,24],[255,0,0]]},"Oranges":{"label":"oranges","kind":"s","c":[[255,245,235],[254,237,220],[254,230,206],[253,219,184],[253,208,162],[253,191,134],[253,174,106],[253,157,83],[253,140,59],[247,122,39],[241,104,19],[228,88,10],[216,72,1],[190,63,2],[165,54,3],[145,46,4],[127,39,4]]},"hot":{"label":"hot","kind":"s","c":[[11,0,0],[53,0,0],[95,0,0],[137,0,0],[179,0,0],[221,0,0],[255,8,0],[255,50,0],[255,92,0],[255,134,0],[255,176,0],[255,218,0],[255,255,7],[255,255,70],[255,255,133],[255,255,196],[255,255,255]]},"YlOrRd":{"label":"yellow\u2013red","kind":"s","c":[[255,255,204],[255,246,182],[255,237,160],[254,227,139],[254,217,118],[254,197,97],[254,178,76],[253,159,68],[253,140,60],[252,108,51],[252,77,42],[239,51,35],[226,25,28],[207,12,33],[187,0,38],[157,0,38],[128,0,38]]},"Blues":{"label":"blues","kind":"s","c":[[247,251,255],[234,243,251],[222,235,247],[210,227,243],[198,219,239],[178,210,232],[157,202,225],[132,188,219],[106,174,214],[86,160,206],[65,145,198],[49,129,189],[32,112,180],[20,96,168],[8,80,155],[8,64,130],[8,48,107]]},"Greys":{"label":"greys","kind":"s","c":[[255,255,255],[247,247,247],[240,240,240],[228,228,228],[217,217,217],[203,203,203],[189,189,189],[169,169,169],[149,149,149],[132,132,132],[114,114,114],[98,98,98],[81,81,81],[58,58,58],[36,36,36],[17,17,17],[0,0,0]]}};
+// selected colour map: "auto" = coolwarm for strain, oranges for temperature, blues for contact pressure
+function cmapFor(kind) {      // kind: "signed" (strain), "temp", "press"
+  const sel = $("cmap").value, rev = $("cmrev").checked;
+  let P = sel === "auto" ? (kind === "signed" ? CW : kind === "temp" ? HOT : BL) : CMAPS[sel].c;
+  if (kind === "press" && sel !== "auto" && CMAPS[sel].kind === "d") P = BL;        // a diverging map has no meaning for pressure
+  if (rev) P = P.slice().reverse(); return P;
+}
+function ramp(P, t) { t = Math.max(0, Math.min(1, t)); const x = t * (P.length - 1), i = Math.min(P.length - 2, Math.floor(x)), f = x - i; return P[i].map((a, k) => a + f * (P[i + 1][k] - a)); }
+const rgb = c => `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`;
+function niceMax(v) { if (!(v > 0)) return 1; const e = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * e >= v - 1e-12) return m * e; return 10 * e; }
+// ------------------------------------------------------------------ data
+const dec16 = (s, scale) => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); const a = new Int16Array(u.buffer), f = new Float32Array(a.length); for (let i = 0; i < a.length; i++) f[i] = a[i] * scale; return f; };
+const decU16 = (s, scale) => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); const a = new Uint16Array(u.buffer), f = new Float32Array(a.length); for (let i = 0; i < a.length; i++) f[i] = a[i] * scale; return f; };
+const memo = new Map();
+function field(run, j, key) { const id = run + j + key; if (!memo.has(id)) { const st = DATA[run].states[j];
+    let v; if (key === "top" || key === "inner") v = dec16(st[key], 0.01); else if (key === "press") v = decU16(st.press, 1e-4); else if (key === "q0") { const b = atob(st.q0), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); v = new Float32Array(u.buffer); } else v = dec16(st.f[key], 1e-3); memo.set(id, v); } return memo.get(id); }
+async function load() {
+  const fetchJ = f => fetch(f).then(r => r.json());
+  [GEO.quarter, GEO.full] = await Promise.all([fetchJ("geometry_quarter.json"), fetchJ("geometry_full.json").catch(() => null)]);
+  document.querySelectorAll("#tabs button").forEach(b => { if (b.dataset.s !== "free" && !RUNS.some(r => r.startsWith(b.dataset.s))) b.disabled = true; });
+  await Promise.all(RUNS.map(async f => { DATA[f] = await fetchJ(f + ".json"); }));
+  $("loading").remove(); init3d(); setup(); draw();
+}
+// runs of each scenario
+const FREE = () => Object.keys(DATA).filter(k => DATA[k].mode === "free");
+const pList = () => [...new Set(FREE().map(k => DATA[k].p))].sort((a, b) => a - b);
+const vList = () => [...new Set(FREE().map(k => DATA[k].v))].sort((a, b) => a - b);
+const runOf = (p, v) => FREE().find(k => Math.abs(DATA[k].p - p) < 1e-6 && Math.abs(DATA[k].v - v) < 1e-6);
+const bracket = (list, x) => { if (x <= list[0]) return [[0, 1]]; for (let i = 0; i < list.length - 1; i++) if (x <= list[i + 1]) { const w = (x - list[i]) / (list[i + 1] - list[i]); return w < 1e-9 ? [[i, 1]] : (w > 1 - 1e-9 ? [[i + 1, 1]] : [[i, 1 - w], [i + 1, w]]); } return [[list.length - 1, 1]]; };
+function stepW(run, val, get) {   // states of a run around a value of a monotonic quantity
+  const S = DATA[run].states, a = S.map(get); let clamp = val > a[a.length - 1] + 1e-6;
+  if (val <= a[0]) return { parts: [[0, 1]], clamp: false };
+  for (let j = 0; j < a.length - 1; j++) if (val <= a[j + 1]) { const w = (val - a[j]) / (a[j + 1] - a[j]); return { parts: [[j, 1 - w], [j + 1, w]], clamp }; }
+  return { parts: [[a.length - 1, 1]], clamp };
+}
+// the current combination: list of [run, state index, weight]
+function combo() {
+  if (scen === "free") {
+    const p = +$("pr").value, Fz = +$("lr").value * 1000, P = pList(), bp = bracket(P, p);
+    const V = vList().filter(vv => bp.every(([ip]) => runOf(P[ip], vv))), vmax = V[V.length - 1];
+    $("sr").max = vmax; if (+$("sr").value > vmax) $("sr").value = vmax; const v = +$("sr").value; const out = []; let clamp = false;
+    for (const [ip, wp] of bp) for (const [iv, wv] of bracket(V, v)) { const r = runOf(P[ip], V[iv]); if (!r) continue;
+      const sw = stepW(r, Fz, s => s.F[2]); clamp = clamp || sw.clamp; for (const [j, w] of sw.parts) out.push([r, j, wp * wv * w]); }
+    const tot = out.reduce((a, b) => a + b[2], 0); out.forEach(o => o[2] /= tot); return { parts: out, clamp, vmax };
+  }
+  const r = Object.keys(DATA).find(k => DATA[k].mode === scen); if (!r) return { parts: [], clamp: false };
+  const S = DATA[r].states, t = +({ brake: $("br"), corner: $("cr"), cleat: $("kr") }[scen].value);
+  if (scen === "cleat") { const x = S[0].x + t * (S[S.length - 1].x - S[0].x); return { parts: stepW(r, x, s => s.x).parts.map(([j, w]) => [r, j, w]), clamp: false, x }; }
+  const comp = scen === "brake" ? 0 : 1, Fm = Math.abs(S[S.length - 1].F[comp]), F = t * Fm;
+  return { parts: stepW(r, F, s => Math.abs(s.F[comp])).parts.map(([j, w]) => [r, j, w]), clamp: false };
+}
+function mixF(parts, key) { let out = null; for (const [r, j, w] of parts) { const a = field(r, j, key); if (!out) out = new Float32Array(a.length); for (let i = 0; i < a.length; i++) out[i] += w * a[i]; } return out; }
+function mixS(parts, get) { let s = 0; for (const [r, j, w] of parts) { const v = get(DATA[r].states[j], DATA[r]); if (v === undefined || v === null || Number.isNaN(v)) return NaN; s += w * v; } return s; }
+// ------------------------------------------------------------------ heating: transient conduction in the cross-section
+const TIMES = [1, 2, 3, 5, 7, 10, 15, 20, 30, 45, 60, 90, 120, 180, Infinity];   // minutes of running
+const TH = { k: 0.25e-3, rhoc: 1.8e-3, hrim: 50e-6, dt: 120, nstep: 90 };          // W/(mm K), J/(mm^3 K), W/(mm^2 K), s
+function chol(A, n) { for (let j = 0; j < n; j++) { let d = A[j * n + j]; for (let k = 0; k < j; k++) d -= A[j * n + k] * A[j * n + k]; d = Math.sqrt(d); A[j * n + j] = d;
+    for (let i = j + 1; i < n; i++) { let v = A[i * n + j]; const ri = i * n, rj = j * n; for (let k = 0; k < j; k++) v -= A[ri + k] * A[rj + k]; A[ri + j] = v / d; } } return A; }
+function cholSolve(Lm, n, b) { const y = new Float64Array(n); for (let i = 0; i < n; i++) { let v = b[i]; for (let k = 0; k < i; k++) v -= Lm[i * n + k] * y[k]; y[i] = v / Lm[i * n + i]; }
+  for (let i = n - 1; i >= 0; i--) { let v = y[i]; for (let k = i + 1; k < n; k++) v -= Lm[k * n + i] * y[k]; y[i] = v / Lm[i * n + i]; } return y; }
+let heatMemo = { key: "", val: null };
+function heatNow(parts) {
+  const th = GEO.quarter.thermal, n = th.n, mats = GEO.quarter.section.material, v = +$("sr").value / 3.6, Re = mixS(parts, s => s.Re), Fz = mixS(parts, s => s.F[2]);
+  const amb = +$("ar").value, lossX = +$("xr").value, coolX = +$("or").value, tSel = TIMES[+$("tr").value] * 60;
+  const key = JSON.stringify([parts, v, amb, lossX, coolX, tSel]); if (heatMemo.key === key) return heatMemo.val;
+  const q0 = mixF(parts, "q0"), nrev = v * 1000 / (2 * Math.PI * Re), f = new Float64Array(n), cap = new Float64Array(n);
+  th.cells.forEach((c, k) => { const q = Fz > 50 ? q0[k] * (TAND[mats[k]] || 0.1) * lossX * nrev * 1e-3 : 0; for (let a = 0; a < 4; a++) { f[c[a]] += th.cw[k][a] * q; cap[c[a]] += th.cw[k][a] * TH.rhoc; } });
+  const A = new Float64Array(n * n); for (const [i, j, val] of th.kc) { A[i * n + j] += TH.k * val; if (i !== j) A[j * n + i] += TH.k * val; }
+  const hout = (10 + 2.5 * v) * 1e-6 * coolX, hin = 0.4 * hout;
+  for (const [E, h] of [[th.out, hout], [th.inn, hin], [th.rim, TH.hrim]]) for (const [i, j, Lr] of E) { const m = h * Lr / 6; A[i * n + i] += 2 * m; A[j * n + j] += 2 * m; A[i * n + j] += m; A[j * n + i] += m; }
+  let power = 0; for (let i = 0; i < n; i++) power += f[i]; power *= 4 * Math.PI;      // both halves, full circumference: W
+  const steady = cholSolve(chol(A.slice(), n), n, f), maxOf = a => { let m = 0; for (const x of a) m = Math.max(m, x); return m; };
+  const A2 = A.slice(); for (let i = 0; i < n; i++) A2[i * n + i] += cap[i] / TH.dt; chol(A2, n);
+  let th0 = new Float64Array(n), sel = null; const curve = [[0, amb]], rhs = new Float64Array(n);
+  for (let s = 1; s <= TH.nstep; s++) { for (let i = 0; i < n; i++) rhs[i] = f[i] + cap[i] / TH.dt * th0[i]; const th1 = cholSolve(A2, n, rhs); const t = s * TH.dt;
+    if (sel === null && isFinite(tSel) && t >= tSel) { const w = (tSel - (t - TH.dt)) / TH.dt; sel = th1.map((x, i) => (1 - w) * th0[i] + w * x); }
+    th0 = th1; curve.push([t / 60, amb + maxOf(th1)]); }
+  const theta = isFinite(tSel) ? (sel || th0) : steady, Tn = Array.from(theta, x => amb + x), Tcell = th.cells.map(c => (Tn[c[0]] + Tn[c[1]] + Tn[c[2]] + Tn[c[3]]) / 4);
+  const inNodes = [...new Set(th.inn.flatMap(e => [e[0], e[1]]))], Tair = inNodes.reduce((a, i) => a + Tn[i], 0) / inNodes.length;
+  const val = { Tn, Tcell, Tmax: amb + maxOf(theta), Tsteady: amb + maxOf(steady), curve, power, Tair, amb, tSel };
+  heatMemo = { key, val }; return val;
+}
+// ------------------------------------------------------------------ full-tyre representation of a state
+function geoOf(parts) { return GEO[DATA[parts[0][0]].mode === "free" ? "quarter" : "full"]; }
+function state() {
+  const cmb = combo(), parts = cmb.parts; if (!parts.length) return null;
+  const G = geoOf(parts), quarter = !G.full, L = $("layer").value, C = $("colour").value;
+  const thN = G.theta_nodes, nt = thN.length, nst = nt - 1, ncolN = G.top_ref[0].length, ncolC = G.layers[L].cells.length;
+  const top = mixF(parts, "top"), inner = mixF(parts, "inner"), press = mixF(parts, "press");
+  let val;
+  const HEAT = scen === "free" ? heatNow(parts) : null;
+  if (C === "T") { val = new Float32Array(nst * ncolC); const cells = G.layers[L].cells; for (let i = 0; i < nst; i++) for (let c = 0; c < ncolC; c++) val[i * ncolC + c] = HEAT.Tcell[cells[c]]; }
+  else val = mixF(parts, L + "_" + C);
+  // expand the quarter model to the full tyre: stations -180..180, columns bead to bead
+  const sgn = (C === "cm") ? -1 : 1;
+  let TH, POS, INN, VAL, PR, nT, nCN, nCC;
+  if (quarter) {
+    TH = [...thN.slice(1).reverse().map(t => -t), ...thN]; nT = TH.length; nCN = 2 * ncolN - 1; nCC = 2 * ncolC;
+    POS = new Float32Array(nT * nCN * 3); INN = new Float32Array(nT * nCN * 3); PR = new Float32Array(nT * nCN); VAL = val ? new Float32Array((nT - 1) * nCC) : null;
+    for (let a = 0; a < nT; a++) { const j = a < nst ? nst - a : a - nst, sx = a < nst ? -1 : 1;
+      for (let b = 0; b < nCN; b++) { const c = b < ncolN - 1 ? ncolN - 1 - b : b - (ncolN - 1), sy = b < ncolN - 1 ? -1 : 1, k = (j * ncolN + c) * 3, o = (a * nCN + b) * 3;
+        for (const [A, src] of [[POS, top], [INN, inner]]) { A[o] = sx * (G.top_ref && (src === top ? G.top_ref : G.inner_ref)[j][c][0] + src[k]); A[o + 1] = sy * ((src === top ? G.top_ref : G.inner_ref)[j][c][1] + src[k + 1]); A[o + 2] = (src === top ? G.top_ref : G.inner_ref)[j][c][2] + src[k + 2]; }
+        PR[a * nCN + b] = press[j * ncolN + c]; } }
+    if (val) for (let a = 0; a < nT - 1; a++) { const i = a < nst ? nst - 1 - a : a - nst, mx = a < nst;
+      for (let b = 0; b < nCC; b++) { const c = b < ncolC ? ncolC - 1 - b : b - ncolC, my = b < ncolC; VAL[a * nCC + b] = ((mx !== my) ? sgn : 1) * val[i * ncolC + c]; } }
+  } else {
+    TH = thN.slice(); nT = nt; nCN = ncolN; nCC = ncolC; POS = new Float32Array(nT * nCN * 3); INN = new Float32Array(nT * nCN * 3); PR = press;
+    for (let a = 0; a < nT; a++) for (let b = 0; b < nCN; b++) { const o = (a * nCN + b) * 3; for (let q = 0; q < 3; q++) { POS[o + q] = G.top_ref[a][b][q] + top[o + q]; INN[o + q] = G.inner_ref[a][b][q] + inner[o + q]; } }
+    VAL = val;
+  }
+  // reference positions (for magnified deformation)
+  const REFP = new Float32Array(POS.length), REFI = new Float32Array(POS.length);
+  if (quarter) { for (let a = 0; a < nT; a++) { const j = a < nst ? nst - a : a - nst, sx = a < nst ? -1 : 1; for (let b = 0; b < nCN; b++) { const c = b < ncolN - 1 ? ncolN - 1 - b : b - (ncolN - 1), sy = b < ncolN - 1 ? -1 : 1, o = (a * nCN + b) * 3;
+      REFP[o] = sx * G.top_ref[j][c][0]; REFP[o + 1] = sy * G.top_ref[j][c][1]; REFP[o + 2] = G.top_ref[j][c][2]; REFI[o] = sx * G.inner_ref[j][c][0]; REFI[o + 1] = sy * G.inner_ref[j][c][1]; REFI[o + 2] = G.inner_ref[j][c][2]; } } }
+  else for (let a = 0; a < nT; a++) for (let b = 0; b < nCN; b++) { const o = (a * nCN + b) * 3; for (let q = 0; q < 3; q++) { REFP[o + q] = G.top_ref[a][b][q]; REFI[o + q] = G.inner_ref[a][b][q]; } }
+  // per-column labels across the width
+  const ly = G.layers[L], ycols = quarter ? [...ly.y.slice().reverse().map(v => -v), ...ly.y] : ly.y, mcols = quarter ? [...ly.material.slice().reverse(), ...ly.material] : ly.material;
+  const F = [0, 1, 2].map(k => mixS(parts, s => s.F[k]));
+  return { cmb, parts, G, quarter, TH, POS, INN, REFP, REFI, VAL, PR, nT, nCN, nCC, ycols, mcols, F,
+    d: mixS(parts, s => s.d), A: mixS(parts, s => s.A), Lc: mixS(parts, s => s.Lc), Wc: mixS(parts, s => s.Wc), roadz: mixS(parts, s => s.road_z),
+    Re: mixS(parts, s => s.Re), loss: mixS(parts, s => s.loss), Tmax: HEAT ? HEAT.Tmax : NaN, heat: HEAT, Fc: scen === "cleat" ? [0, 1, 2].map(k => mixS(parts, s => s.Fc[k])) : null };
+}
+// ------------------------------------------------------------------ 3D view
+let renderer, scene, camera, controls, meshTop, meshIn, marker, road, rimGroup, cleatMesh;
+function init3d() {
+  const box = $("v3"); renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.setPixelRatio(window.devicePixelRatio || 1); renderer.setClearColor(0xf1f3f6, 1);
+  box.insertBefore(renderer.domElement, box.firstChild); scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(32, 1, 10, 6000); resetView();
+  controls = new THREE.OrbitControls(camera, renderer.domElement); controls.target.set(0, -60, 0); controls.enableDamping = true; controls.update();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 0.85)); const dl = new THREE.DirectionalLight(0xffffff, 0.55); dl.position.set(600, 900, 700); scene.add(dl);
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  meshTop = new THREE.Mesh(new THREE.BufferGeometry(), mat); meshIn = new THREE.Mesh(new THREE.BufferGeometry(), mat); scene.add(meshTop); scene.add(meshIn);
+  marker = new THREE.Mesh(new THREE.SphereGeometry(5, 18, 12), new THREE.MeshBasicMaterial({ color: 0xc4352b })); scene.add(marker);
+  road = new THREE.Mesh(new THREE.PlaneGeometry(1400, 700), new THREE.MeshBasicMaterial({ color: 0xdfe2e7, side: THREE.DoubleSide })); road.rotation.x = -Math.PI / 2; scene.add(road);
+  rimGroup = new THREE.Group(); const rimM = new THREE.MeshLambertMaterial({ color: 0xb9bec6, side: THREE.DoubleSide });
+  for (const s of [-1, 1]) { const d = new THREE.Mesh(new THREE.RingGeometry(40, 203, 64), rimM); d.position.z = s * 80; rimGroup.add(d); }
+  const spokeM = new THREE.MeshLambertMaterial({ color: 0x6b727d }); for (let k = 0; k < 5; k++) { const sp = new THREE.Mesh(new THREE.BoxGeometry(14, 160, 4), spokeM); sp.position.set(0, 0, 82); sp.geometry.translate(0, 110, 0); sp.rotation.z = k * 2 * Math.PI / 5; rimGroup.add(sp); }
+  scene.add(rimGroup);
+  cleatMesh = new THREE.Mesh(new THREE.CylinderGeometry(25, 25, 600, 32), new THREE.MeshLambertMaterial({ color: 0x8c6d5a })); cleatMesh.rotation.x = Math.PI / 2; scene.add(cleatMesh);
+  const resize = () => { const w = box.clientWidth, h = box.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); };
+  new ResizeObserver(resize).observe(box); resize();
+  (function loop() { controls.update(); renderer.render(scene, camera); requestAnimationFrame(loop); })();
+}
+function resetView() { camera.position.set(820, 230, 900); camera.lookAt(0, -60, 0); if (controls) { controls.target.set(0, -60, 0); controls.update(); } }
+const toW = (x, y, z) => [x, z, -y];   // model (x rolling, y axle, z up) -> three (x, y up, z)
+function surfGeom(geom, P, R, S, VAL, cfun, skipFront) {
+  const nT = S.nT, nC = S.nCN, pos = [], col = [];
+  const p = (a, b) => { const o = (a * nC + b) * 3; return toW(R[o] + mag * (P[o] - R[o]), R[o + 1] + mag * (P[o + 1] - R[o + 1]), R[o + 2] + mag * (P[o + 2] - R[o + 2])); };
+  for (let a = 0; a < nT - 1; a++) { if (skipFront && (S.TH[a] + S.TH[a + 1]) / 2 > -100 && (S.TH[a] + S.TH[a + 1]) / 2 < 100 && false) continue;
+    for (let b = 0; b < nC - 1; b++) {
+      if (skipFront && ((b + 0.5) < (nC - 1) / 2)) continue;
+      const c = cfun(a, b); const q = [p(a, b), p(a + 1, b), p(a + 1, b + 1), p(a, b + 1)];
+      for (const k of [0, 1, 2, 0, 2, 3]) { pos.push(...q[k]); col.push(c[0] / 255, c[1] / 255, c[2] / 255); } } }
+  geom.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geom.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); geom.computeVertexNormals();
+  geom.attributes.position.needsUpdate = true; geom.attributes.color.needsUpdate = true;
+}
+// ------------------------------------------------------------------ colour scale of the current view
+function scaleOf(S) {
+  const C = $("colour").value;
+  if (C === "T") { if (!S.VAL) return null; let lo = 1e9, hi = -1e9; for (const v of S.VAL) { lo = Math.min(lo, v); hi = Math.max(hi, v); } lo = Math.floor(lo); hi = Math.max(lo + 5, Math.ceil(hi / 5) * 5);
+    const PT = cmapFor("temp"); return { f: v => ramp(PT, (v - lo) / (hi - lo)), lo, hi, unit: "temperature (°C)", fmt: v => v.toFixed(0) }; }
+  let m = 0; for (const v of S.VAL) m = Math.max(m, Math.abs(v)); m = niceMax(m);
+  const PS = cmapFor("signed"); return { f: v => ramp(PS, 0.5 + v / (2 * m)), lo: -m, hi: m, unit: "strain (%)", fmt: v => (v > 0 ? "+" : "") + v.toFixed(m < 1 ? 2 : 1) };
+}
+function draw3d(S, sc) {
+  const grey = [205, 208, 214];
+  const cf = (a, b) => (S.VAL && sc) ? sc.f(S.VAL[a * S.nCC + Math.min(b, S.nCC - 1)]) : grey;
+  surfGeom(meshTop.geometry, S.POS, S.REFP, S, S.VAL, cf, cut); surfGeom(meshIn.geometry, S.INN, S.REFI, S, S.VAL, cf, false);
+  meshIn.visible = cut; road.position.y = S.roadz; cleatMesh.visible = scen === "cleat"; if (scen === "cleat") cleatMesh.position.set(S.cmb.x, S.roadz - 15, 0);
+  const lc = $("legC").getContext("2d"); for (let i = 0; i < 170; i++) { lc.fillStyle = sc ? rgb(sc.f(sc.lo + (sc.hi - sc.lo) * i / 169)) : "#ccc"; lc.fillRect(i, 0, 1, 9); }
+  $("legT").textContent = sc ? sc.unit : "no heating at zero speed or load"; $("legLo").textContent = sc ? sc.fmt(sc.lo) : ""; $("legHi").textContent = sc ? sc.fmt(sc.hi) : "";
+  placeMarker(S);
+}
+function colPos(S) { if (selC === null || selC >= S.nCC) selC = Math.floor(S.nCC / 2); return selC; }
+function placeMarker(S) {
+  const c = colPos(S), L = $("layer").value, A = L === "0" ? S.INN : S.POS, R = L === "0" ? S.REFI : S.REFP;
+  let a = 0; while (a < S.nT - 2 && S.TH[a + 1] < phi) a++; const f = (phi - S.TH[a]) / (S.TH[a + 1] - S.TH[a]);
+  const g = (aa, bb, q) => { const o = (aa * S.nCN + bb) * 3 + q; return R[o] + mag * (A[o] - R[o]); };
+  const pt = [0, 1, 2].map(q => (1 - f) * 0.5 * (g(a, c, q) + g(a, c + 1, q)) + f * 0.5 * (g(a + 1, c, q) + g(a + 1, c + 1, q)));
+  marker.position.set(...toW(...pt)); rimGroup.rotation.z = -phi * Math.PI / 180;
+}
+// ------------------------------------------------------------------ 2D panels
+function c2(id) { const cv = $(id), r = window.devicePixelRatio || 1, w = cv.clientWidth, h = +(cv.dataset.h || (cv.dataset.h = cv.getAttribute("height"))); cv.width = w * r; cv.height = h * r; cv.style.height = h + "px"; const c = cv.getContext("2d"); c.setTransform(r, 0, 0, r, 0, 0); c.font = "11px -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif"; return [c, w, h]; }
+function txt(c, t, x, y, al = "center", bl = "top", col = "#4a5260") { c.fillStyle = col; c.textAlign = al; c.textBaseline = bl; c.fillText(t, x, y); }
+function axes(c, L, T, pw, ph, xt, yt, xlab, ylab) {
+  c.strokeStyle = "#1d2128"; c.lineWidth = 0.8; c.beginPath(); c.moveTo(L, T); c.lineTo(L, T + ph); c.lineTo(L + pw, T + ph); c.stroke();
+  xt.forEach(([x, s]) => { c.beginPath(); c.moveTo(x, T + ph); c.lineTo(x, T + ph + 4); c.stroke(); txt(c, s, x, T + ph + 6); });
+  yt.forEach(([y, s]) => { c.beginPath(); c.moveTo(L - 4, y); c.lineTo(L, y); c.stroke(); txt(c, s, L - 6, y, "right", "middle"); });
+  txt(c, xlab, L + pw / 2, T + ph + 19, "center", "top", "#7b8494"); c.save(); c.translate(11, T + ph / 2); c.rotate(-Math.PI / 2); txt(c, ylab, 0, 0, "center", "middle", "#7b8494"); c.restore();
+}
+function lineplot(id, series, xlab, ylab, mark, opts = {}) {
+  const [c, w, h] = c2(id); const L = 50, R = 66, T = 10, B = 34, pw = w - L - R, ph = h - T - B;
+  let xmin = opts.xmin ?? 1e9, xmax = opts.xmax ?? -1e9, ymin = opts.ymin ?? 1e9, ymax = -1e9;
+  series.forEach(s => s.pts.forEach(([x, y]) => { if (!isFinite(y)) return; if (opts.xmin === undefined) xmin = Math.min(xmin, x); if (opts.xmax === undefined) xmax = Math.max(xmax, x); ymin = Math.min(ymin, y); ymax = Math.max(ymax, y); }));
+  if (xmax <= xmin) xmax = xmin + 1; if (ymax - ymin < (opts.minspan || 0)) { const m = (ymax + ymin) / 2; ymin = m - opts.minspan / 2; ymax = m + opts.minspan / 2; } if (ymax <= ymin) ymax = ymin + 1; const pad = (ymax - ymin) * 0.08; if (opts.ymin === undefined) ymin -= pad; ymax += pad;
+  const xs = x => L + (x - xmin) / (xmax - xmin) * pw, ys = y => T + ph - (y - ymin) / (ymax - ymin) * ph;
+  const xt = [], yt = []; for (let k = 0; k <= 5; k++) { const x = xmin + (xmax - xmin) * k / 5, y = ymin + (ymax - ymin) * k / 5; xt.push([xs(x), (opts.xfmt || (v => v.toFixed(1)))(x)]); yt.push([ys(y), (opts.yfmt || (v => v.toFixed(1)))(y)]); }
+  if (opts.shade) { c.fillStyle = "#f1f3f6"; c.fillRect(xs(opts.shade[0]), T, xs(opts.shade[1]) - xs(opts.shade[0]), ph); txt(c, opts.shadeLabel || "", xs((opts.shade[0] + opts.shade[1]) / 2), T + 2, "center", "top", "#7b8494"); }
+  if (ymin < 0 && ymax > 0) { c.strokeStyle = "#d4d8de"; c.beginPath(); c.moveTo(L, ys(0)); c.lineTo(L + pw, ys(0)); c.stroke(); }
+  axes(c, L, T, pw, ph, xt, yt, xlab, ylab);
+  const ends = [];
+  series.forEach(s => { c.strokeStyle = s.col; c.lineWidth = s.lw || 2; c.setLineDash(s.dash || []); c.beginPath(); let last = null; s.pts.forEach(([x, y]) => { if (!isFinite(y)) return; const X = xs(x), Y = ys(y); last ? c.lineTo(X, Y) : c.moveTo(X, Y); last = [X, Y]; }); c.stroke(); c.setLineDash([]); if (last && s.label) ends.push({ t: s.label, x: last[0], y: last[1] }); });
+  ends.sort((a, b) => a.y - b.y); for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 13) ends[i].y = ends[i - 1].y + 13; ends.forEach(e => txt(c, e.t, e.x + 6, e.y, "left", "middle", "#1d2128"));
+  if (mark && isFinite(mark[1])) { c.strokeStyle = "#c4352b"; c.fillStyle = "#c4352b"; c.lineWidth = 2; c.beginPath(); c.arc(xs(mark[0]), ys(mark[1]), mark[2] ? 4.5 : 6, 0, 2 * Math.PI); mark[2] ? c.fill() : c.stroke(); }
+  return { xs, ys, L, pw };
+}
+const PC = ["#93b3dd", "#5f8dca", "#3567ad", "#173f7d"];
+function history(S) { const c = colPos(S), out = []; for (let a = 0; a < S.nT - 1; a++) out.push([(S.TH[a] + S.TH[a + 1]) / 2, S.VAL[a * S.nCC + c]]); return out; }
+function interpH(h, x) { if (x <= h[0][0]) return h[0][1]; for (let i = 0; i < h.length - 1; i++) if (x <= h[i + 1][0]) { const w = (x - h[i][0]) / (h[i + 1][0] - h[i][0]); return (1 - w) * h[i][1] + w * h[i + 1][1]; } return h[h.length - 1][1]; }
+const MN = { tread: "tread rubber", sidewall: "sidewall rubber", cap: "cap ply", belt1: "belt 1", belt2: "belt 2", carcass: "carcass ply", liner: "inner liner", apex: "bead / apex" };
+function drawHist(S) {
+  const c = colPos(S), C = $("colour").value, yv = S.ycols[c], who = `${$("layer").selectedOptions[0].text}: ${MN[S.mcols[c]] || S.mcols[c]}, ${Math.abs(yv).toFixed(0)} mm ${yv < 0 ? "left" : "right"} of the centre line`;
+  if (!S.VAL) { $("pthint").textContent = who + ". No heating at zero speed or zero load."; c2("hist"); return; }
+  if (scen === "cleat") {
+    $("h_hist").textContent = "Selected point at the contact centre as the bump passes";
+    const r = S.parts[0][0], St = DATA[r].states, G = S.G, L = $("layer").value, comp = C === "T" ? "cc" : C;
+    const ai = S.TH.findIndex((t, k) => k < S.nT - 1 && (S.TH[k] + S.TH[k + 1]) / 2 >= 0);
+    const pts = St.map((s, j) => [s.x, field(r, j, L + "_" + comp)[ai * S.nCC + c]]);
+    $("pthint").textContent = who + ". Strain at the bottom of the tyre against the bump position.";
+    lineplot("hist", [{ pts, col: "#3567ad" }], "bump position from the contact centre (mm)", comp === "cc" ? "circumferential strain (%)" : comp === "mm" ? "lateral strain (%)" : "shear strain (%)", [S.cmb.x, interpH(pts, S.cmb.x), 1], { xfmt: v => v.toFixed(0), yfmt: v => v.toFixed(2) });
+    return; }
+  $("h_hist").textContent = C === "T" ? "Temperature across the tyre" : "Selected point over one revolution";
+  if (C === "T") { const pts = []; for (let b = 0; b < S.nCC; b++) pts.push([b, S.VAL[b]]);
+    $("pthint").textContent = `${$("layer").selectedOptions[0].text}, ${isFinite(S.heat.tSel) ? "after " + (S.heat.tSel / 60) + " min" : "steady state"}; peak ${S.Tmax.toFixed(1)} °C in the section.`;
+    lineplot("hist", [{ pts, col: "#d9480f" }], "left bead  ←  along the layer  →  right bead (centre in the middle)", "temperature (°C)", [c, S.VAL[c], 1], { xfmt: v => "", yfmt: v => v.toFixed(0) }); return; }
+  const h = history(S), vmin = Math.min(...h.map(p => p[1])), vmax = Math.max(...h.map(p => p[1]));
+  $("pthint").textContent = `${who}. Range ${vmin.toFixed(2)} to ${vmax.toFixed(2)} %, peak-to-peak ${(vmax - vmin).toFixed(2)} %.`;
+  const half = S.Lc > 0 ? S.Lc / 2 / 305 * 180 / Math.PI : 0;
+  lineplot("hist", [{ pts: h, col: "#3567ad" }], "angle from the contact centre (°)", C === "cc" ? "circumferential strain (%)" : C === "mm" ? "lateral strain (%)" : "shear strain (%)", [phi, interpH(h, phi), 1],
+    { xmin: -180, xmax: 180, xfmt: v => v.toFixed(0), yfmt: v => v.toFixed(2), shade: half > 0 ? [-half, half] : null, shadeLabel: "contact" });
+}
+function drawFoot(S) { const PB = cmapFor("press");
+  const [c, w, h] = c2("foot"); const nT = S.nT, nC = S.nCN; let pm = 0; for (const v of S.PR) pm = Math.max(pm, v); const pmax = niceMax(pm);
+  const half = 120, sc = Math.min((w - 70) / (2 * half), (h - 36) / (2 * 95)), cx = w / 2 - 10, cy = (h - 26) / 2 + 2;
+  c.strokeStyle = "#d4d8de"; c.setLineDash([4, 4]); c.strokeRect(cx - half * sc, cy - 82 * sc, 2 * half * sc, 164 * sc); c.setLineDash([]);
+  for (let a = 0; a < nT - 1; a++) for (let b = 0; b < nC - 1; b++) {
+    const id = (i, j) => i * nC + j, v = (S.PR[id(a, b)] + S.PR[id(a + 1, b)] + S.PR[id(a, b + 1)] + S.PR[id(a + 1, b + 1)]) / 4; if (v <= 1e-5) continue;
+    c.beginPath(); [[a, b], [a + 1, b], [a + 1, b + 1], [a, b + 1]].forEach(([i, j], k) => { const o = id(i, j) * 3, px = cx + S.POS[o] * sc, py = cy - S.POS[o + 1] * sc; k ? c.lineTo(px, py) : c.moveTo(px, py); }); c.closePath(); c.fillStyle = rgb(ramp(PB, 0.15 + 0.85 * v / pmax)); c.fill(); }
+  if (S.Lc > 0) txt(c, `${S.Lc.toFixed(0)} × ${S.Wc.toFixed(0)} mm`, cx, cy + 86 * sc, "center", "top"); else txt(c, "no contact", cx, cy, "center", "middle", "#7b8494");
+  for (let i = 0; i < 120; i++) { c.fillStyle = rgb(ramp(PB, 0.15 + 0.85 * i / 119)); c.fillRect(w - 26, h - 30 - i * (h - 50) / 120, 10, (h - 50) / 120 + 1); }
+  txt(c, pmax.toFixed(2), w - 30, 18, "right", "middle"); txt(c, "0", w - 30, h - 30, "right", "middle"); txt(c, "MPa", w - 21, 6, "center", "top");
+}
+function drawMap(S) {
+  $("h_map").textContent = $("colour").value === "T" ? "Temperature over the tyre, unrolled" : "Strain over the tyre, unrolled";
+  const [c, w, h] = c2("map"); if (!S.VAL) { txt(c, "no heating at zero speed or load", w / 2, h / 2, "center", "middle", "#7b8494"); return; }
+  const sc = scaleOf(S), L = 76, R = 16, T = 8, B = 44, pw = w - L - R, ph = h - T - B, Z = 90, nCC = S.nCC;
+  const xs = a => L + (a + Z) / (2 * Z) * pw, ys = b => T + b / nCC * ph;
+  for (let a = 0; a < S.nT - 1; a++) { const t0 = Math.max(-Z, S.TH[a]), t1 = Math.min(Z, S.TH[a + 1]); if (t1 <= -Z || t0 >= Z) continue;
+    for (let b = 0; b < nCC; b++) { c.fillStyle = rgb(sc.f(S.VAL[a * nCC + b])); c.fillRect(xs(t0), ys(b), xs(t1) - xs(t0) + 0.6, ys(b + 1) - ys(b) + 0.6); } }
+  const cs = colPos(S); c.strokeStyle = "#1d2128"; c.lineWidth = 1.5; c.strokeRect(L, ys(cs), pw, ys(cs + 1) - ys(cs));
+  if (Math.abs(phi) <= Z && scen !== "cleat") { c.strokeStyle = "#c4352b"; c.beginPath(); c.moveTo(xs(phi), T); c.lineTo(xs(phi), T + ph); c.stroke(); }
+  c.strokeStyle = "#1d2128"; c.lineWidth = 0.8; c.strokeRect(L, T, pw, ph);
+  for (let a = -90; a <= 90; a += 30) { c.beginPath(); c.moveTo(xs(a), T + ph); c.lineTo(xs(a), T + ph + 4); c.stroke(); txt(c, a + "°", xs(a), T + ph + 6); }
+  [["left bead", 0], ["centre", nCC / 2], ["right bead", nCC]].forEach(([t, b]) => txt(c, t, L - 6, Math.min(T + ph - 6, Math.max(T + 6, ys(b))), "right", "middle"));
+  for (let i = 0; i < 150; i++) { c.fillStyle = rgb(sc.f(sc.lo + (sc.hi - sc.lo) * i / 149)); c.fillRect(L + i, h - 16, 1.2, 8); }
+  txt(c, sc.fmt(sc.lo), L, h - 28, "left", "top"); txt(c, sc.fmt(sc.hi), L + 150, h - 28, "right", "top"); txt(c, sc.unit, L + 158, h - 18, "left", "top", "#7b8494");
+  MAP = { L, T, pw, ph, Z, nCC };
+}
+let MAP = null;
+const MATCOL = { liner: "#a8adb5", carcass: "#5f8dca", belt1: "#c4352b", belt2: "#e08a3c", cap: "#5aa469", tread: "#3a3f47", sidewall: "#c9b458", apex: "#8c6d5a" };
+function drawSect(S) { const PT = cmapFor("temp");
+  const [c, w, h] = c2("sect"); const G = GEO.quarter, Q = G.section.quads, M = G.section.material;
+  const hasT = $("colour").value === "T" && S.heat, tv = hasT ? S.heat.Tcell : null;
+  let tl = 25, th = 30; if (hasT) { tl = Math.floor(Math.min(...tv)); th = Math.max(tl + 5, Math.ceil(Math.max(...tv) / 5) * 5); }
+  const sc = Math.min((w - 120) / 210, (h - 16) / 125), ox = 10 + 105 * sc, oy = h - 8;
+  const P = (y, r) => [ox + y * sc, oy - (r - 195) * sc];
+  Q.forEach((q, k) => { for (const sg of [1, -1]) { c.beginPath(); q.forEach(([y, r], i) => { const p = P(sg * y, r); i ? c.lineTo(...p) : c.moveTo(...p); }); c.closePath();
+    c.fillStyle = hasT ? rgb(ramp(PT, (tv[k] - tl) / (th - tl))) : MATCOL[M[k]]; c.fill(); } });
+  const cs = colPos(S), yv = S.ycols[cs], ly = GEO.quarter.layers[$("layer").value]; let best = 0; ly.y.forEach((y, i) => { if (Math.abs(Math.abs(y) - Math.abs(yv)) < Math.abs(Math.abs(ly.y[best]) - Math.abs(yv))) best = i; });
+  const q = Q[ly.cells[best]], yc = q.reduce((a, p) => a + p[0], 0) / 4 * Math.sign(yv || 1), rc = q.reduce((a, p) => a + p[1], 0) / 4, pp = P(yc, rc);
+  c.fillStyle = "#c4352b"; c.strokeStyle = "#fff"; c.lineWidth = 2; c.beginPath(); c.arc(pp[0], pp[1], 5, 0, 2 * Math.PI); c.fill(); c.stroke();
+  if (hasT) { for (let i = 0; i < 120; i++) { c.fillStyle = rgb(ramp(PT, i / 119)); c.fillRect(w - 28, h - 20 - i * (h - 40) / 120, 10, (h - 40) / 120 + 1); } txt(c, th.toFixed(0) + " °C", w - 32, 22, "right", "middle"); txt(c, tl.toFixed(0) + " °C", w - 32, h - 20, "right", "middle"); $("secthint").textContent = "Temperature in the cross-section at the chosen running time; the red dot is the selected point."; }
+  else { const names = { tread: "tread", sidewall: "sidewall", cap: "cap ply", belt2: "belt 2", belt1: "belt 1", carcass: "carcass", liner: "inner liner", apex: "bead / apex" }; let yy = 12; for (const [k, v] of Object.entries(names)) { c.fillStyle = MATCOL[k]; c.fillRect(w - 98, yy - 5, 10, 10); txt(c, v, w - 84, yy, "left", "middle", "#1d2128"); yy += 16; } $("secthint").textContent = "Layers of the model; the red dot is the selected point."; }
+}
+function drawCharts(S) {
+  if (scen === "free") {
+    const v = +$("sr").value, V = vList(); const vNear = V.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a); const P = pList().filter(p => runOf(p, vNear));
+    $("h_c1").textContent = "Load and deflection"; $("hint_c1").textContent = `One line per inflation pressure at ${vNear} km/h; the ring marks the current setting.`;
+    lineplot("c1", P.map((p, i) => ({ pts: DATA[runOf(p, vNear)].states.map(s => [s.F[2] / 1000, s.d]), col: PC[i % 4], label: p.toFixed(1) + " bar" })), "wheel load (kN)", "deflection (mm)", [S.F[2] / 1000, S.d], { xmin: 0, ymin: 0, yfmt: v => v.toFixed(0) });
+    const ref = (() => { const r = runOf(2.2, 100) || runOf(P[0], V[V.length - 1]); const st = DATA[r].states; const sw = stepW(r, 4000, s => s.F[2]); return sw.parts.reduce((a, [j, w]) => a + w * st[j].loss / (2 * Math.PI * st[j].Re) / 4000, 0); })();
+    const idx = s => s.F[2] > 300 ? 100 * s.loss / (2 * Math.PI * s.Re) / s.F[2] / ref : NaN;
+    $("h_c2").textContent = "Rolling loss"; $("hint_c2").textContent = "Rubber hysteresis per revolution divided by load and distance, 100 at 2.2 bar and 4 kN; for comparing cases, not a rolling-resistance coefficient.";
+    lineplot("c2", P.map((p, i) => ({ pts: DATA[runOf(p, vNear)].states.map(s => [s.F[2] / 1000, idx(s)]), col: PC[i % 4], label: p.toFixed(1) + " bar" })), "wheel load (kN)", "rolling-loss index", [S.F[2] / 1000, S.F[2] > 300 ? 100 * S.loss / (2 * Math.PI * S.Re) / S.F[2] / ref : NaN], { xmin: 0, yfmt: v => v.toFixed(0) });
+    $("h_c3").textContent = "Heat-up over time"; const H = S.heat, tm = isFinite(H.tSel) ? H.tSel / 60 : 180;
+    $("hint_c3").textContent = `Peak temperature against running time from a cold start at the current speed, load and pressure; dashed: the final (steady) value, ${H.Tsteady.toFixed(0)} °C.`;
+    lineplot("c3", [{ pts: [[0, H.Tsteady], [180, H.Tsteady]], col: "#f0a47a", dash: [5, 4], lw: 1.5, label: "steady" }, { pts: H.curve, col: "#d9480f" }], "running time (min)", "peak temperature (°C)", [tm, isFinite(H.tSel) ? H.Tmax : H.Tsteady, 1], { xmin: 0, xmax: 180, minspan: 10, xfmt: v => v.toFixed(0), yfmt: v => v.toFixed(0) });
+  } else {
+    const r = S.parts[0][0], St = DATA[r].states;
+    if (scen === "cleat") {
+      $("h_c1").textContent = "Wheel forces over the bump"; $("hint_c1").textContent = "Vertical and longitudinal force on the axle (road plus bump) against the bump position, axle height fixed.";
+      lineplot("c1", [{ pts: St.map(s => [s.x, (s.F[2] + s.Fc[2]) / 1000]), col: "#173f7d", label: "vertical" }, { pts: St.map(s => [s.x, (s.F[0] + s.Fc[0]) / 1000]), col: "#93b3dd", label: "longitudinal" }], "bump position (mm)", "force (kN)", [S.cmb.x, (S.F[2] + S.Fc[2]) / 1000, 1], { xfmt: v => v.toFixed(0) });
+      $("h_c2").textContent = "Force on the bump"; $("hint_c2").textContent = "Force between tread and bump against its position.";
+      lineplot("c2", [{ pts: St.map(s => [s.x, Math.hypot(s.Fc[0], s.Fc[2]) / 1000]), col: "#8c6d5a", label: "bump" }], "bump position (mm)", "force (kN)", [S.cmb.x, Math.hypot(S.Fc[0], S.Fc[2]) / 1000, 1], { xfmt: v => v.toFixed(0), ymin: 0 });
+    } else {
+      const comp = scen === "brake" ? 0 : 1, nm = scen === "brake" ? "longitudinal" : "lateral";
+      $("h_c1").textContent = `${nm[0].toUpperCase() + nm.slice(1)} force and road shift`; $("hint_c1").textContent = `Force against the shift of the road under the stuck tread; the slope is the ${nm} stiffness of the tyre.`;
+      lineplot("c1", [{ pts: St.map(s => [s.shift, Math.abs(s.F[comp]) / 1000]), col: "#3567ad" }], "road shift (mm)", nm + " force (kN)", [mixS(S.parts, s => s.shift), Math.abs(S.F[comp]) / 1000, 1], { xmin: 0, ymin: 0 });
+      $("h_c2").textContent = "Force ratio"; $("hint_c2").textContent = `${nm[0].toUpperCase() + nm.slice(1)} over vertical force; with μ = 1 the tread would start to slide near 1.`;
+      lineplot("c2", [{ pts: St.map(s => [s.shift, Math.abs(s.F[comp]) / Math.max(1, s.F[2])]), col: "#3567ad" }], "road shift (mm)", "force ratio", [mixS(S.parts, s => s.shift), Math.abs(S.F[comp]) / Math.max(1, S.F[2]), 1], { xmin: 0, ymin: 0, yfmt: v => v.toFixed(2) });
+    }
+    $("h_c3").textContent = "Strain across the tyre at the contact centre"; $("hint_c3").textContent = scen === "cleat" ? "Selected strain component across the width at the bottom of the tyre: this bump position, the bump at the edge of the range (dashed) and the difference (red). Positions between −10 and +10 mm are interpolated." : "Selected strain component across the width at the bottom of the tyre: this state, without the force (dashed) and the change caused by the force (red).";
+    const L = $("layer").value, C = $("colour").value === "T" ? "cc" : $("colour").value; const ai = S.TH.findIndex((t, k) => k < S.nT - 1 && (S.TH[k] + S.TH[k + 1]) / 2 >= 0);
+    const now = [], zero = [], f0 = field(r, 0, L + "_" + C); const cur = mixF(S.parts, L + "_" + C);
+    const dif = []; for (let b = 0; b < S.nCC; b++) { now.push([b, cur[ai * S.nCC + b]]); zero.push([b, f0[ai * S.nCC + b]]); dif.push([b, cur[ai * S.nCC + b] - f0[ai * S.nCC + b]]); }
+    lineplot("c3", [{ pts: zero, col: "#93b3dd", dash: [5, 4], label: scen === "cleat" ? "bump at " + St[0].x.toFixed(0) + " mm" : "no force" }, { pts: now, col: "#173f7d", label: "this state" }, { pts: dif, col: "#c4352b", lw: 1.5, label: "change" }], "left bead  ←  along the layer  →  right bead", "strain (%)", [colPos(S), dif[colPos(S)][1], 1], { xfmt: v => "", yfmt: v => v.toFixed(2) });
+  }
+}
+function drawStats(S) {
+  const fmt = (v, d) => isFinite(v) ? v.toFixed(d) : "–", items = [];
+  if (scen === "free") { const ref = 1;
+    items.push(["Deflection", fmt(S.d, 1), "mm"], ["Footprint", `${fmt(S.Lc, 0)} × ${fmt(S.Wc, 0)}`, "mm"], ["Contact area", fmt(S.A / 100, 0), "cm²"], ["Mean contact pressure", S.A > 0 ? fmt(S.F[2] / S.A * 10, 2) : "–", "bar"],
+      ["Rolling radius", fmt(S.Re, 1), "mm"], ["Peak temperature", fmt(S.Tmax, 0), "°C"], ["Heating power", fmt(S.heat.power, 0), "W"],
+      ["Hot inflation (est.)", fmt((+$("pr").value + 1.013) * (S.heat.Tair + 273.15) / (S.heat.amb + 273.15) - 1.013, 2), "bar"]); }
+  else if (scen === "cleat") items.push(["Bump position", fmt(S.cmb.x, 0), "mm"], ["Vertical force", fmt((S.F[2] + S.Fc[2]) / 1000, 2), "kN"], ["Longitudinal force", fmt((S.F[0] + S.Fc[0]) / 1000, 2), "kN"], ["Force on the bump", fmt(Math.hypot(S.Fc[0], S.Fc[2]) / 1000, 2), "kN"]);
+  else { const k = scen === "brake" ? 0 : 1; items.push(["Vertical force", fmt(S.F[2] / 1000, 2), "kN"], [scen === "brake" ? "Longitudinal force" : "Lateral force", fmt(Math.abs(S.F[k]) / 1000, 2), "kN"], ["Force ratio", fmt(Math.abs(S.F[k]) / S.F[2], 2), ""], ["Road shift", fmt(mixS(S.parts, s => s.shift), 1), "mm"], ["Footprint", `${fmt(S.Lc, 0)} × ${fmt(S.Wc, 0)}`, "mm"]); }
+  $("stats").innerHTML = items.map(i => `<div class="stat"><div class="k">${i[0]}</div><div class="x">${i[1]}<span class="u">${i[2]}</span></div></div>`).join("");
+  $("warn").textContent = (scen === "free" && S.cmb.vmax < vList()[vList().length - 1]) ? `Below 2.2 bar the speed range stops at ${S.cmb.vmax} km/h: at 1.8 bar and 140 km/h the model found no loaded equilibrium.` + (S.cmb.clamp ? " The load is also beyond the computed range." : "") : S.cmb.clamp ? "The load is beyond the deflection range computed for this pressure; values are held at the largest computed load." : (scen !== "free" ? "Computed at 2.2 bar and about 4 kN, at rest (no speed)." : "");
+}
+let S0 = null;
+function draw() {
+  $("pv").textContent = (+$("pr").value).toFixed(2) + " bar"; $("lv").textContent = (+$("lr").value).toFixed(2) + " kN"; $("sv").textContent = $("sr").value + " km/h";
+  { const t = TIMES[+$("tr").value]; $("tv").textContent = isFinite(t) ? t + " min" : "steady"; $("av").textContent = $("ar").value + " °C"; $("xv").textContent = (+$("xr").value).toFixed(1); $("ov").textContent = (+$("or").value).toFixed(1); }
+  const S = state(); if (!S) return; S0 = S;
+  if (scen === "brake") $("bv").textContent = (Math.abs(S.F[0]) / 1000).toFixed(2) + " kN"; if (scen === "corner") $("cv").textContent = (Math.abs(S.F[1]) / 1000).toFixed(2) + " kN"; if (scen === "cleat") $("kv").textContent = S.cmb.x.toFixed(0) + " mm";
+  const sc = S.VAL ? scaleOf(S) : null; draw3d(S, sc); drawStats(S); drawHist(S); drawFoot(S); drawMap(S); drawSect(S); drawCharts(S);
+}
+function setup() {
+  document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => { scen = b.dataset.s; document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
+    document.querySelectorAll("[class*=sc-]").forEach(el => el.classList.toggle("hide", !el.classList.contains("sc-" + scen))); if (scen !== "free" && $("colour").value === "T") $("colour").value = "cc"; selC = null; draw(); }));
+  ["pr", "lr", "sr", "br", "cr", "kr", "tr", "ar", "xr", "or"].forEach(id => $(id).addEventListener("input", draw)); ["cmap", "cmrev"].forEach(id => $(id).addEventListener("change", () => S0 && draw()));
+  ["colour", "layer"].forEach(id => $(id).addEventListener("change", () => { if ($("colour").value === "T" && scen !== "free") { $("colour").value = "cc"; } draw(); }));
+  const P = pList(), V = vList(); $("pr").min = P[0]; $("pr").max = P[P.length - 1]; $("sr").max = V[V.length - 1];
+  $("lr").max = Math.floor(Math.max(...FREE().map(k => { const s = DATA[k].states; return s[s.length - 1].F[2]; })) / 100) / 10;
+  $("cut").addEventListener("click", () => { cut = !cut; $("cut").classList.toggle("on", cut); draw(); });
+  $("mag").addEventListener("click", () => { mag = mag === 1 ? 3 : 1; $("mag").classList.toggle("on", mag > 1); draw(); });
+  $("reset").addEventListener("click", resetView);
+  $("map").addEventListener("click", e => { if (!MAP || !S0) return; const r = e.target.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; if (y < MAP.T || y > MAP.T + MAP.ph) return;
+    selC = Math.max(0, Math.min(MAP.nCC - 1, Math.floor((y - MAP.T) / MAP.ph * MAP.nCC))); if (x >= MAP.L && x <= MAP.L + MAP.pw) phi = (x - MAP.L) / MAP.pw * 2 * MAP.Z - MAP.Z; draw(); });
+  const tip = $("tip");
+  $("map").addEventListener("mousemove", e => { if (!MAP || !S0 || !S0.VAL) return; const r = e.target.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    if (x < MAP.L || x > MAP.L + MAP.pw || y < MAP.T || y > MAP.T + MAP.ph) { tip.style.display = "none"; return; }
+    const a = (x - MAP.L) / MAP.pw * 2 * MAP.Z - MAP.Z, b = Math.floor((y - MAP.T) / MAP.ph * MAP.nCC); let k = 0; while (k < S0.nT - 2 && (S0.TH[k + 1] + S0.TH[k + 2]) / 2 < a) k++;
+    const v = S0.VAL[k * S0.nCC + b]; tip.innerHTML = `${a.toFixed(0)}°, ${Math.abs(S0.ycols[b]).toFixed(0)} mm ${S0.ycols[b] < 0 ? "left" : "right"}<br>${MN[S0.mcols[b]] || S0.mcols[b]}: <b>${v.toFixed(3)}${$("colour").value === "T" ? " °C" : " %"}</b>`;
+    tip.style.display = "block"; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 12) + "px"; });
+  $("map").addEventListener("mouseleave", () => tip.style.display = "none");
+  let last = 0; const tick = t => { if (!playing) return; if (last) { phi += (t - last) / 1000 * 60; if (phi > 180) phi -= 360; } last = t; if (S0) { placeMarker(S0); drawHist(S0); drawMap(S0); } requestAnimationFrame(tick); };
+  $("play").addEventListener("click", () => { playing = !playing; $("play").textContent = playing ? "❚❚ Pause" : "▶ Roll"; $("play").classList.toggle("on", playing); last = 0; if (playing) requestAnimationFrame(tick); });
+  $("mat").innerHTML = "<tr><th>Layer</th><th>Rubber shear modulus (MPa)</th><th>Cord stiffness (MPa)</th><th>Cord angle</th><th>Loss factor</th><th>Density (kg/m³)</th></tr>" + MATS.map(r => `<tr>${r.map(x => `<td>${x}</td>`).join("")}</tr>`).join("");
+  window.addEventListener("resize", () => S0 && draw());
+}
+load().catch(e => { $("loading").textContent = "Could not load the model results: " + e; });
+}
+</script>
+</body>
+</html>

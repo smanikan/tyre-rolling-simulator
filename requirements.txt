@@ -1,0 +1,5 @@
+felupe==12.1.1
+tensortrax
+numpy
+scipy
+pypardiso; platform_machine == "x86_64" or platform_machine == "AMD64"
